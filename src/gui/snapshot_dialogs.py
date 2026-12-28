@@ -1,12 +1,14 @@
 """基线选择、管理和分页展示。"""
+import os
 import sqlite3
+import subprocess
 from pathlib import Path
-from PyQt5.QtCore import Qt, QUrl, QStandardPaths
+from PyQt5.QtCore import Qt, QUrl, QStandardPaths, QEvent, QTimer
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (
-    QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
     QPushButton, QTableWidget, QTableWidgetItem, QTreeWidget,
-    QTreeWidgetItem, QVBoxLayout,
+    QTreeWidgetItem, QVBoxLayout, QWhatsThis,
 )
 
 from src.services.snapshot_diff import KINDS
@@ -50,8 +52,43 @@ def style_dialog(dialog, parent):
     dialog.layout().setSpacing(12)
 
 
-def prompt(parent, title, text, actions, choices=None):
-    dialog = QDialog(parent)
+DEFAULT_HELP = "点击按钮继续当前操作；按「取消」或关闭可返回。"
+
+
+class HelpDialog(QDialog):
+    """标题栏“?”按钮触发时显示简短说明的对话框基类。"""
+
+    def __init__(self, parent=None, help_text=""):
+        super().__init__(parent)
+        self._help_text = help_text
+        self._help_pending = False
+
+    def set_help_text(self, text):
+        self._help_text = text
+
+    def event(self, event):
+        if event.type() == QEvent.EnterWhatsThisMode:
+            QWhatsThis.leaveWhatsThisMode()
+            if self._help_text and not self._help_pending:
+                self._help_pending = True
+                QTimer.singleShot(0, self._show_help)
+            return True
+        return super().event(event)
+
+    def _show_help(self):
+        try:
+            if self._help_text:
+                prompt(self, "帮助", self._help_text, ("知道了",), help_text="")
+        finally:
+            self._help_pending = False
+
+
+def prompt(parent, title, text, actions, choices=None, help_text=None):
+    if help_text is None:
+        help_text = DEFAULT_HELP
+    dialog = HelpDialog(parent, help_text)
+    if not help_text:
+        dialog.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
     dialog.setWindowTitle(title)
     dialog.setMinimumWidth(450)
     layout = QVBoxLayout(dialog)
@@ -84,13 +121,13 @@ def prompt(parent, title, text, actions, choices=None):
     return result
 
 
-def confirm(parent, title, text):
-    return prompt(parent, title, text, ("确认", "取消")) == 1
+def confirm(parent, title, text, help_text=None):
+    return prompt(parent, title, text, ("确认", "取消"), help_text=help_text) == 1
 
 
-def notify(parent, title, text, folder=None):
+def notify(parent, title, text, folder=None, help_text=None):
     actions = ("打开所在文件夹", "关闭") if folder else ("知道了",)
-    if prompt(parent, title, text, actions) == 1 and folder:
+    if prompt(parent, title, text, actions, help_text=help_text) == 1 and folder:
         open_folder(folder)
 
 
@@ -98,19 +135,49 @@ def open_folder(folder):
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
 
-def choose(parent, records, title):
+def rounded_menu(parent):
+    """去掉菜单原生窗口的直角边框和阴影，使 QMenu 的圆角样式完整生效。"""
+    menu = QMenu(parent)
+    menu.setWindowFlags(menu.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+    menu.setAttribute(Qt.WA_TranslucentBackground)
+    return menu
+
+
+def reveal_in_explorer(path):
+    """在资源管理器中选中目标；目标不存在时退回到最近的已有父目录。"""
+    try:
+        target = Path(path)
+        if not target.exists():
+            target = target.parent
+            while not target.exists() and target != target.parent:
+                target = target.parent
+        if os.name == "nt" and target.exists():
+            subprocess.run(f'explorer /select,"{target}"', shell=True)
+        else:
+            open_folder(target if target.is_dir() else target.parent)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def choose(parent, records, title, help_text=None):
     if len(records) == 1:
         return records[0]
     if not records:
         return None
     labels = [record.label for record in records]
-    index = prompt(parent, title, "选择基线", ("确定", "取消"), labels)
+    index = prompt(parent, title, "选择基线", ("确定", "取消"), labels, help_text=help_text)
     return records[index] if index >= 0 else None
 
 
-class BaselineDialog(QDialog):
+BASELINE_HELP = (
+    "按住 Shift（或 Ctrl）选中 2 份基线，点击「对比两份基线」可按创建时间从旧到新对比。"
+    "也可以查看基线、打开所在位置或删除；已被修改的基线不能用于对比。"
+)
+
+
+class BaselineDialog(HelpDialog):
     def __init__(self, parent, records, history, delete):
-        super().__init__(parent)
+        super().__init__(parent, BASELINE_HELP)
         self.resize(1010, 450)
         self.setWindowTitle("基线管理")
         self.records = records
@@ -123,7 +190,7 @@ class BaselineDialog(QDialog):
         heading = QLabel("基线管理")
         heading.setObjectName("heading")
         layout.addWidget(heading)
-        layout.addWidget(QLabel("按住 Ctrl 选中两份基线，按创建时间从旧到新对比。"))
+        layout.addWidget(QLabel("按住 Shift（或 Ctrl）选中两份基线，按创建时间从旧到新对比。"))
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["基线名称", "创建时间", "目录位置", "占用空间"])
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -224,11 +291,21 @@ class BaselineDialog(QDialog):
             self.reject()
 
 
-class ResultDialog(QDialog):
+RESULT_HELP = (
+    "顶部为对比汇总；可按卷、变化类型和路径筛选。点击目录行展开明细，"
+    "右键目录或项目可在资源管理器中显示；「保存对比数据」导出包含完整路径的 JSON。"
+)
+RESULT_PAIR_HELP = (
+    RESULT_HELP + " 重新对比请在「基线管理」中按住 Shift 选中 2 份基线后点击「对比两份基线」。"
+)
+
+
+class ResultDialog(HelpDialog):
     PAGE = 100
+    PATH_ROLE = Qt.UserRole + 1
 
     def __init__(self, parent, baseline, result):
-        super().__init__(parent)
+        super().__init__(parent, RESULT_PAIR_HELP if result.newer else RESULT_HELP)
         self.changes = result.changes
         self.baseline = baseline
         self.result_data = result
@@ -270,6 +347,8 @@ class ResultDialog(QDialog):
         for column in range(1, len(KINDS) + 1):
             header.resizeSection(column, 92)
         self.tree.setHorizontalScrollMode(QTreeWidget.ScrollPerPixel)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self.show_context_menu)
         layout.addWidget(self.tree)
         controls = QHBoxLayout()
         self.save_button = QPushButton("保存对比数据")
@@ -345,11 +424,25 @@ class ResultDialog(QDialog):
         rows = self.rows("", offset)
         for row in rows[:self.PAGE]:
             item = QTreeWidgetItem(self.tree, [str(value) for value in row])
+            item.setData(0, self.PATH_ROLE, str(row[0]))
             item.setToolTip(0, row[0])
             item.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
         self.previous.setEnabled(offset > 0)
         self.next.setEnabled(len(rows) > self.PAGE)
         self.page_number.setText(f"第 {offset // self.PAGE + 1} 页")
+
+    def show_context_menu(self, position):
+        item = self.tree.itemAt(position)
+        if item is None:
+            return
+        path = item.data(0, self.PATH_ROLE)
+        if not path:
+            return
+        self.tree.setCurrentItem(item)
+        menu = rounded_menu(self)
+        action = menu.addAction("在资源管理器中显示")
+        action.triggered.connect(lambda checked=False, p=path: reveal_in_explorer(p))
+        menu.exec_(self.tree.viewport().mapToGlobal(position))
 
     def expand(self, item):
         if not item.parent():
@@ -361,13 +454,16 @@ class ResultDialog(QDialog):
 
     def details(self, item, offset):
         item.takeChildren()
-        rows = self.rows(item.text(0), offset)
+        parent_path = item.data(0, self.PATH_ROLE) or item.text(0)
+        rows = self.rows(parent_path, offset)
         if offset:
             previous = QTreeWidgetItem(item, ["点击查看上一页明细"])
             previous.setData(0, Qt.UserRole, offset - self.PAGE)
         for name, kind, fields, before, after in rows[:self.PAGE]:
             detail = f"{name or '目录'}  ·  {kind}  {fields}\n{before} → {after}"
             child = QTreeWidgetItem(item, [detail])
+            child.setData(0, self.PATH_ROLE,
+                           os.path.join(parent_path, name) if name else parent_path)
             child.setToolTip(0, detail)
         if len(rows) > self.PAGE:
             more = QTreeWidgetItem(item, ["点击查看下一页明细"])

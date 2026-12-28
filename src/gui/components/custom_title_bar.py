@@ -188,8 +188,8 @@ class CustomTitleBar(QWidget):
             # 深色主题
             self.setStyleSheet("""
                 CustomTitleBar {
-                    background-color: #252c37;
-                    border-bottom: 1px solid #3d4857;
+                    background-color: transparent;
+                    border: none;
                 }
                 QLabel {
                     color: #ffffff;
@@ -215,8 +215,8 @@ class CustomTitleBar(QWidget):
             # 浅色主题
             self.setStyleSheet("""
                 CustomTitleBar {
-                    background-color: #f5f7fa;
-                    border-bottom: 1px solid #dce3ec;
+                    background-color: transparent;
+                    border: none;
                 }
                 QLabel {
                     color: #1e293b;

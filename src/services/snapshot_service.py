@@ -410,7 +410,11 @@ class SnapshotService:
         for source in self.volumes():
             check()
             root = source["root"]
-            start = writer.stream.tell() if writer else 0
+            if writer:
+                writer.flush()
+                start = writer.stream.tell()
+            else:
+                start = 0
             volume = dict(source, started=now(), start=start, count=0, directories=0,
                           errors=[], status="error")
             result.volumes.append(volume)
@@ -438,7 +442,12 @@ class SnapshotService:
                     if prior["status"] == "partial" and volume["status"] == "completed":
                         volume["status"] = "partial"
                         volume["error"] = "基线部分缺失"
-            volume.update(end=writer.stream.tell() if writer else 0, ended=now())
+            if writer:
+                writer.flush()
+                end = writer.stream.tell()
+            else:
+                end = 0
+            volume.update(end=end, ended=now())
         for prior in old.values():
             root = prior["root"]
             result.volumes.append(dict(root=root, status="error", error="卷离线或身份变化",

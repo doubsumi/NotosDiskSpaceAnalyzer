@@ -3,7 +3,7 @@ import traceback
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QVBoxLayout,
                              QWidget, QProgressBar, QSplitter)
 from PyQt5.QtCore import Qt, QTimer, QEvent, QRectF
-from PyQt5.QtGui import QPainterPath, QRegion
+from PyQt5.QtGui import QPainter, QPainterPath, QColor, QPen
 
 from config.style import StyleManager
 from src.services.analysis_service import AnalysisService
@@ -28,6 +28,14 @@ class MainWindow(QMainWindow):
     #: 跳转驻留窗口（ms）：点击目录后先留在原页等扫描，窗口内完成则直跳完整结果，
     #: 超时则用已备好的预览跳转（方案2：限时驻留 + 双轨跳转）。
     _DWELL_MS = 200
+    #: 窗口圆角半径；使用透明窗口 + 抗锯齿绘制，避免 QRegion 蒙版的锯齿边缘。
+    _CORNER_RADIUS = 12
+    #: 外框容器保持透明，由 paintEvent 绘制圆角背景与标题栏色带。
+    _TRANSPARENT_SHELL = """
+        QMainWindow { background: transparent; }
+        QWidget#centralWidget { background: transparent; }
+        QStatusBar { background: transparent; }
+    """
 
     def __init__(self):
         super().__init__()
@@ -58,6 +66,7 @@ class MainWindow(QMainWindow):
         self._dwell_timer.timeout.connect(self._on_dwell)
 
         self.setWindowFlags(Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
 
         self.init_ui()
         self.snapshots = SnapshotController(self)
@@ -66,22 +75,50 @@ class MainWindow(QMainWindow):
         # 延迟启动初始分析
         QTimer.singleShot(500, self.start_initial_analysis)
 
-    def _update_window_shape(self):
-        if self.isMaximized() or self.isFullScreen():
-            self.clearMask()
-            return
-        outline = QPainterPath()
-        outline.addRoundedRect(QRectF(self.rect()), 12, 12)
-        self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
+    def _window_radius(self):
+        return 0 if self.isMaximized() or self.isFullScreen() else self._CORNER_RADIUS
+
+    def paintEvent(self, event):
+        """抗锯齿绘制圆角窗口与标题栏色带，避免蒙版造成锯齿与拼接痕迹。"""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        radius = self._window_radius()
+        path = QPainterPath()
+        if radius:
+            path.addRoundedRect(QRectF(self.rect()), radius, radius)
+        else:
+            path.addRect(QRectF(self.rect()))
+        base = QColor("#1b2029" if self.is_dark_mode else "#ffffff")
+        painter.fillPath(path, base)
+        if hasattr(self, "title_bar"):
+            height = self.title_bar.height()
+            title_color = QColor("#252c37" if self.is_dark_mode else "#f5f7fa")
+            line_color = QColor("#3d4857" if self.is_dark_mode else "#dce3ec")
+            title_path = QPainterPath()
+            if radius:
+                title_path.moveTo(0, height)
+                title_path.lineTo(0, radius)
+                title_path.arcTo(QRectF(0, 0, 2 * radius, 2 * radius), 180, -90)
+                title_path.lineTo(self.width() - radius, 0)
+                title_path.arcTo(QRectF(self.width() - 2 * radius, 0, 2 * radius, 2 * radius), 90, -90)
+                title_path.lineTo(self.width(), height)
+                title_path.closeSubpath()
+            else:
+                title_path.addRect(QRectF(0, 0, self.width(), height))
+            painter.fillPath(title_path, title_color)
+            painter.setRenderHint(QPainter.Antialiasing, False)
+            painter.setPen(QPen(line_color, 1))
+            painter.drawLine(0, height - 1, self.width(), height - 1)
+        painter.end()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._update_window_shape()
+        self.update()
 
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == QEvent.WindowStateChange:
-            self._update_window_shape()
+            self.update()
 
     def init_ui(self):
         """初始化UI"""
@@ -94,6 +131,7 @@ class MainWindow(QMainWindow):
 
         # 创建中央部件
         central_widget = QWidget()
+        central_widget.setObjectName("centralWidget")
         self.setCentralWidget(central_widget)
 
         # 主布局
@@ -205,7 +243,8 @@ class MainWindow(QMainWindow):
                 border-radius: 10px;
             }
         """
-        self.setStyleSheet(StyleManager.get_main_style() + light_style + StyleManager.controls(False))
+        self.setStyleSheet(StyleManager.get_main_style() + light_style + StyleManager.controls(False)
+                           + self._TRANSPARENT_SHELL)
 
         # 安全地更新图表主题
         if hasattr(self, 'chart_widget'):
@@ -213,6 +252,7 @@ class MainWindow(QMainWindow):
         # 更新标题栏主题
         if hasattr(self, 'title_bar'):
             self.title_bar.update_theme(False)
+        self.update()
 
     def apply_dark_theme(self):
         """应用暗黑主题"""
@@ -272,7 +312,8 @@ class MainWindow(QMainWindow):
                 background-color: #404040;
             }
         """
-        self.setStyleSheet(StyleManager.get_main_style() + dark_style + StyleManager.controls(True))
+        self.setStyleSheet(StyleManager.get_main_style() + dark_style + StyleManager.controls(True)
+                           + self._TRANSPARENT_SHELL)
 
         # 安全地更新图表主题
         if hasattr(self, 'chart_widget'):
@@ -280,6 +321,7 @@ class MainWindow(QMainWindow):
         # 更新标题栏主题
         if hasattr(self, 'title_bar'):
             self.title_bar.update_theme(True)
+        self.update()
 
     def on_theme_toggled(self, is_dark_mode):
         """主题切换处理"""

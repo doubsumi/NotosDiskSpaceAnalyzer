@@ -51,25 +51,36 @@ class SnapshotController(QObject):
         self.sync()
         replace = None
         if self.records:
-            action = prompt(self.window, "记录元数据", "已有基线，是否新建一份？",
-                            ("新建基线", "替换基线", "取消"))
+            action = prompt(
+                self.window, "记录元数据", "已有基线，是否新建一份？",
+                ("新建基线", "替换基线", "取消"),
+                help_text="新建基线会保留旧基线；替换基准则用新结果覆盖所选基线。"
+                          "基线记录路径、类型、逻辑大小、修改时间和属性，不记录文件内容。")
             if action == 2:
-                replace = choose(self.window, self.records, "选择要替换的基线")
+                replace = choose(
+                    self.window, self.records, "选择要替换的基线",
+                    help_text="选择一份将被新基线替换的旧基线；替换完成后旧基线会从列表中移除。")
                 if not replace:
                     return
             elif action != 1:
                 return
         message = ("将重新扫描所有本地固定卷，包含隐藏项目。\n"
-                   "按三盘约 300 万项估算，需 20～30 秒及 120～240 MB 空间。\n"
+                   "按三盘约 200～300 万项估算，需 20～30 秒，压缩后约占用 30～50 MB 空间。\n"
                    f"保存位置：{self.service.folder}")
         if replace:
             message += f"\n将替换 {replace.created} 的基线\n{replace.path}"
-        if not confirm(self.window, "记录元数据", message):
+        if not confirm(
+                self.window, "记录元数据", message,
+                help_text="将扫描本地固定卷的文件路径、类型、逻辑大小、修改时间和属性，"
+                          "压缩后约为原文本数据的 30%；扫描期间请不要关闭程序。"):
             return
         self.start(replace=replace)
 
     def compare(self):
-        record = choose(self.window, [r for r in self.records if not r.modified], "对比快照")
+        record = choose(
+            self.window, [r for r in self.records if not r.modified], "对比快照",
+            help_text="选择一份基线，程序会重新扫描当前状态并与该基线对比，"
+                      "差异按目录汇总显示；未读目录和权限不足不会误报为删除。")
         if record:
             self.start(record)
 
@@ -140,7 +151,8 @@ class SnapshotController(QObject):
         try:
             if worker.cancel_token.is_cancelled() or not result:
                 if self.error and not worker.cancel_token.is_cancelled():
-                    notify(window, "快照失败", self.error)
+                    notify(window, "快照失败", self.error,
+                           help_text="请检查磁盘权限、剩余空间和基线文件状态后重试。")
                 window.statusBar().showMessage("快照已取消" if not self.error else "快照失败")
             elif self.baseline:
                 if not result.newer:
@@ -157,14 +169,18 @@ class SnapshotController(QObject):
 
     def save(self, result):
         if result.partial and not confirm(
-                self.window, "部分完成", result.summary() + "\n是否保存这份不完整的基线？"):
+                self.window, "部分完成", result.summary() + "\n是否保存这份不完整的基线？",
+                help_text="部分目录因权限或占用未能读取；保存后对比时会将这些目录标为无法确认，"
+                          "不会据此误报删除。"):
             return False
         self.service.commit(result, self.replace)
         if self.replace:
             self.forget(self.replace.path)
         notify(self.window, "基线已保存",
                f"{result.destination}\n{result.destination.stat().st_size:,} B\n{result.summary()}",
-               result.destination.parent)
+               result.destination.parent,
+               help_text="基线已写入保存位置；可在「基线管理」中查看、对比或删除，"
+                         "也可以通过「对比快照」重新扫描并与它比较。")
         return True
 
     def show_result(self, record, result):

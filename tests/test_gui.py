@@ -172,23 +172,25 @@ def test_snapshot_popup_and_menu_theme(qapp, dark, surface):
 
 
 def test_main_window_rounded_corners(qapp):
-    from PyQt5.QtCore import QPoint
+    from PyQt5.QtCore import Qt
     from src.gui.main_window import MainWindow
 
     window = MainWindow()
     try:
+        assert window.testAttribute(Qt.WA_TranslucentBackground)
+        assert window._window_radius() == 12
         window.show()
         qapp.processEvents()
-        assert not window.mask().contains(QPoint(0, 0))
-        assert window.mask().contains(window.rect().center())
+        assert window.mask().isEmpty()
         window.showMaximized()
         qapp.processEvents()
         assert window.mask().isEmpty()
+        assert window._window_radius() == 0
         window.showNormal()
         window.resize(1100, 760)
         qapp.processEvents()
-        assert window.mask().boundingRect() == window.rect()
-        assert not window.mask().contains(window.rect().bottomRight())
+        assert window.mask().isEmpty()
+        assert window._window_radius() == 12
     finally:
         window.close()
 

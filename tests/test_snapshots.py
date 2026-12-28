@@ -233,7 +233,7 @@ def test_volume_identity_survives_mount_change(snapshot):
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows 主面板")
 def test_snapshot_controls_and_result_dialog(snapshot, monkeypatch):
-    from PyQt5.QtWidgets import QApplication, QDialog
+    from PyQt5.QtWidgets import QApplication, QDialog, QLabel
     from src.gui.main_window import MainWindow
     from src.gui.snapshot_dialogs import ResultDialog, BaselineDialog
 
@@ -281,8 +281,11 @@ def test_snapshot_controls_and_result_dialog(snapshot, monkeypatch):
             dialog.tree.header().resizeSection(0, 360)
             assert dialog.tree.columnWidth(0) == 360
             item = dialog.tree.topLevelItem(0)
+            parent_path = item.data(0, ResultDialog.PATH_ROLE)
+            assert parent_path
             dialog.expand(item)
             assert item.childCount() == 101
+            assert item.child(0).data(0, ResultDialog.PATH_ROLE).startswith(parent_path)
             dialog.more(item.child(100), 0)
             assert item.childCount() == 6
             dialog.search.setText("104")
@@ -314,6 +317,7 @@ def test_snapshot_controls_and_result_dialog(snapshot, monkeypatch):
         dialog = BaselineDialog(window, list(controller.records), controller.history, controller.delete)
         assert dialog.table.rowCount() == 2
         assert not dialog.windowIcon().isNull()
+        assert any("Shift" in label.text() for label in dialog.findChildren(QLabel))
         dialog.table.selectAll()
         dialog.pair_button.click()
         assert dialog.pair == list(reversed(controller.records))
@@ -393,3 +397,123 @@ def test_compare_saved_incomplete_directory(snapshot):
         assert "unread" not in report["volumes"][0]
     finally:
         result.close()
+
+
+def test_baseline_uses_compressed_chunks(snapshot):
+    import struct
+    import zlib
+    from src.services.snapshot_format import BLOCK, CHUNK, MAGIC_V2
+
+    service, root, _ = snapshot
+    for i in range(2000):
+        (root / f"file_{i:04d}.txt").write_text("x")
+
+    baseline = create(service)
+    data = baseline.path.read_bytes()
+    assert data[:8] == MAGIC_V2
+
+    raw_len, stored_len, crc = CHUNK.unpack_from(data, 8)
+    assert raw_len > BLOCK.size
+    assert stored_len < raw_len
+    start = 8 + CHUNK.size
+    raw = zlib.decompress(data[start:start + stored_len])
+    assert len(raw) == raw_len
+    assert zlib.crc32(raw) == crc
+
+
+def test_help_dialog_shows_description_on_whats_this(monkeypatch):
+    from PyQt5.QtCore import QEvent
+    from PyQt5.QtWidgets import QApplication
+    from src.gui import snapshot_dialogs as dialogs
+
+    app = QApplication.instance() or QApplication([])
+    calls = []
+    monkeypatch.setattr(dialogs, "prompt", lambda *args, **kwargs: calls.append((args, kwargs)))
+    dialog = dialogs.HelpDialog(None, "简短说明")
+    try:
+        assert dialog.event(QEvent(QEvent.EnterWhatsThisMode))
+        app.processEvents()
+        assert calls
+        assert any(call[0][1] == "帮助" and call[0][2] == "简短说明" for call in calls)
+    finally:
+        dialog.deleteLater()
+        app.processEvents()
+
+
+def test_rounded_menu_is_translucent():
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtWidgets import QApplication
+    from src.gui.snapshot_dialogs import rounded_menu
+
+    app = QApplication.instance() or QApplication([])
+    menu = rounded_menu(None)
+    try:
+        assert menu.testAttribute(Qt.WA_TranslucentBackground)
+        assert menu.windowFlags() & Qt.FramelessWindowHint
+        assert menu.windowFlags() & Qt.NoDropShadowWindowHint
+    finally:
+        menu.deleteLater()
+        app.processEvents()
+
+
+def test_reveal_in_explorer_falls_back_to_parent(tmp_path, monkeypatch):
+    if os.name != "nt":
+        pytest.skip("资源管理器功能仅支持 Windows")
+    from src.gui import snapshot_dialogs as dialogs
+
+    calls = []
+    monkeypatch.setattr(dialogs.subprocess, "run", lambda *args, **kwargs: calls.append(args))
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    dialogs.reveal_in_explorer(folder / "missing.txt")
+    assert calls and str(folder) in calls[0][0]
+
+
+def test_legacy_v1_baseline_remains_readable(tmp_path):
+    """v2 只改变存储编码；旧版 v1 基线仍可正常读取对比。"""
+    import hashlib
+    import json
+    import struct
+    import zlib
+    from src.core.scan_models import ItemType
+    from src.services import snapshot_format as fmt
+
+    root = str(tmp_path / "volume")
+    items_root = [
+        ("a.txt", fmt.Metadata(ItemType.FILE, 10, 111, 0x20)),
+        ("sub", fmt.Metadata(ItemType.DIRECTORY, None, 222, 0x10, directory=2)),
+    ]
+    items_sub = [("b.txt", fmt.Metadata(ItemType.FILE, 20, 333, 0x20))]
+    blocks = []
+    for number, parent, items in ((1, 0, items_root), (2, 1, items_sub)):
+        data = fmt.encode_directory(number, parent, True, items)
+        blocks.append(fmt.BLOCK.pack(len(data), zlib.crc32(data)) + data)
+
+    created = "2026-12-29T00:00:00+08:00"
+    stream = bytearray(fmt.MAGIC_V1)
+    stream.extend(b"".join(blocks))
+    volume_start = len(fmt.MAGIC_V1)
+    volume_end = len(stream)
+    header = dict(
+        created=created, policy=fmt.POLICY, exclusion=str(tmp_path), count=1,
+        volumes=[dict(root=root, id="disk", fs="NTFS", error="", status="completed",
+                      started=created, ended=created, start=volume_start, end=volume_end,
+                      count=3, directories=2, errors=[])],
+    )
+    header_bytes = json.dumps(header, ensure_ascii=True, separators=(",", ":")).encode()
+    offset = len(stream)
+    stream.extend(header_bytes)
+    stream.extend(struct.pack("<Q", offset))
+    digest = hashlib.sha256(stream).digest()
+    stream.extend(digest + fmt.END)
+
+    path = tmp_path / "legacy.ndsa"
+    path.write_bytes(stream)
+    with path.open("rb") as handle:
+        parsed, parsed_digest, _ = fmt.read_header(handle)
+        assert parsed["created"] == created
+        assert parsed_digest == digest
+        index = fmt.VolumeIndex(handle, parsed["volumes"][0], lambda: None)
+        complete, items = index.get(1)
+        assert complete and set(items) == {"a.txt", "sub"}
+        assert index.get(2)[1]["b.txt"].size == 20
