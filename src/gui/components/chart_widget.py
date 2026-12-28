@@ -126,8 +126,8 @@ class ChartWidget(QWidget):
     def _set_chart_background(self, ax):
         """设置图表背景色"""
         if self.is_dark_mode:
-            self.figure.patch.set_facecolor('#1a1a1a')
-            ax.set_facecolor('#2d2d2d')
+            self.figure.patch.set_facecolor('#1b2029')
+            ax.set_facecolor('#1b2029')
         else:
             self.figure.patch.set_facecolor('white')
             ax.set_facecolor('white')
@@ -248,9 +248,9 @@ class ChartWidget(QWidget):
     def update_title_style(self):
         """更新标题样式 - 使用Settings中的颜色配置"""
         if self.is_dark_mode:
-            self.chart_title.setStyleSheet("font-size: 14px; font-weight: bold; margin: 10px; color: #e9ecef;")
+            self.chart_title.setStyleSheet("font-size: 14px; font-weight: bold; margin: 10px; color: #eef2f8;")
         else:
-            self.chart_title.setStyleSheet("font-size: 14px; font-weight: bold; margin: 10px; color: #212529;")
+            self.chart_title.setStyleSheet("font-size: 14px; font-weight: bold; margin: 10px; color: #1e293b;")
 
     def on_chart_click(self, event):
         """处理饼图点击事件"""

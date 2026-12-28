@@ -133,6 +133,66 @@ def test_clickable_item_is_emitted(qapp):
 # ----------------------------------------------------------------------
 # MainWindow：进度 / 状态（§12 P1-2 / P1-4）
 # ----------------------------------------------------------------------
+@pytest.mark.parametrize("dark, surface", [(False, "#ffffff"), (True, "#252c37")])
+def test_snapshot_popup_and_menu_theme(qapp, dark, surface):
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtGui import QPalette
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QDialog, QMenu, QVBoxLayout
+    from src.gui.main_window import MainWindow
+    from src.gui.snapshot_dialogs import style_dialog
+    from src.gui.components.combo_box import ComboBox
+
+    window = MainWindow()
+    window.on_theme_toggled(dark)
+    dialog = QDialog(window)
+    combo = ComboBox()
+    combo.addItems(["全部变化", "新增", "删除"])
+    QVBoxLayout(dialog).addWidget(combo)
+    style_dialog(dialog, window)
+    try:
+        dialog.show()
+        combo.showPopup()
+        qapp.processEvents()
+        view = combo.view()
+        image = view.viewport().grab().toImage()
+        assert image.pixelColor(image.width() - 12, 16).name() == "#2468bd"
+        assert image.pixelColor(image.width() - 12, 48).name() == surface
+        assert view.visualRect(view.model().index(0, 0)).height() >= 28
+        QTest.keyClick(view, Qt.Key_Down)
+        QTest.keyClick(view, Qt.Key_Return)
+        assert combo.currentIndex() == 1
+        for parent in (window.chart_widget, window.list_widget):
+            menu = QMenu(parent)
+            menu.ensurePolished()
+            assert menu.palette().color(QPalette.Window).name() == surface
+    finally:
+        dialog.close()
+        window.close()
+
+
+def test_main_window_rounded_corners(qapp):
+    from PyQt5.QtCore import QPoint
+    from src.gui.main_window import MainWindow
+
+    window = MainWindow()
+    try:
+        window.show()
+        qapp.processEvents()
+        assert not window.mask().contains(QPoint(0, 0))
+        assert window.mask().contains(window.rect().center())
+        window.showMaximized()
+        qapp.processEvents()
+        assert window.mask().isEmpty()
+        window.showNormal()
+        window.resize(1100, 760)
+        qapp.processEvents()
+        assert window.mask().boundingRect() == window.rect()
+        assert not window.mask().contains(window.rect().bottomRight())
+    finally:
+        window.close()
+
+
 def test_main_window_progress_is_batched(qapp):
     from src.gui.main_window import MainWindow
 
@@ -159,10 +219,16 @@ def test_main_window_unknown_progress_keeps_determinate_bar(qapp):
     from src.gui.main_window import MainWindow
 
     window = MainWindow()
+    window.on_analysis_started()
+    window.progress_bar.setValue(95)
     window.on_progress_updated(-1, "正在扫描: x")
     window._flush_progress()
 
     assert window.progress_bar.maximum() == 100  # 不切换 busy（0,0）
+    assert window.progress_bar.value() == 0
+    window._flush_progress()
+    assert window.progress_bar.value() == 5
+    window.close()
     assert window.statusBar().currentMessage() == "正在扫描: x"
 
 

@@ -170,7 +170,7 @@ class DirectoryScanner:
     # ------------------------------------------------------------------
     # 共享遍历核心（B2）
     # ------------------------------------------------------------------
-    def _walk(self, root_path: str, context: ScanContext):
+    def _walk(self, root_path: str, context: ScanContext, *, snapshot=None):
         """共享遍历核心：按 DFS 前序逐目录产出 ``(parent_path, batch)``。
 
         ``batch`` 为 ``[(entry, item_type, stat_result, hidden, identity), ...]``，
@@ -202,6 +202,10 @@ class DirectoryScanner:
         identity_of = fs.identity
         stat_entry = fs.stat_entry
         record_error = self._record_error
+        if snapshot is not None:
+            def record_error(category, path):
+                self._record_error(category, path)
+                snapshot.unreadable(path, category, False)
         skipped_paths = self.skipped_paths
 
         # 热路径优化：Windows 默认不探测 hard link（scandir 缓存的 st_ino 恒为 0），
@@ -253,6 +257,8 @@ class DirectoryScanner:
                         if enum_error is not None:
                             errors += 1
                             self._record_error(type(enum_error).__name__, current)
+                            if snapshot is not None:
+                                snapshot.unreadable(current, type(enum_error).__name__, True)
                             if is_root:
                                 fatal = True
                                 break
@@ -264,6 +270,8 @@ class DirectoryScanner:
                         except (PermissionError, FileNotFoundError, NotADirectoryError, OSError) as exc:
                             errors += 1
                             self._record_error(type(exc).__name__, current)
+                            if snapshot is not None:
+                                snapshot.unreadable(current, type(exc).__name__, True)
                             if is_root:
                                 fatal = True
                                 break
@@ -287,6 +295,9 @@ class DirectoryScanner:
                                 _prefetch_list, scandir, pentry.path
                             )
 
+                    # 快照专用：在入栈前排除输出目录和所有重解析点。
+                    if snapshot is not None:
+                        entry_list = snapshot.filter_entries(entry_list)
                     batch = []
                     batch_append = batch.append
                     for entry in entry_list:
@@ -314,7 +325,17 @@ class DirectoryScanner:
                         # 同一份 stat；目录 / symlink 在 Windows 上读枚举缓存。
                         name = entry.name
                         stat_result = None
-                        if name.startswith("."):
+                        if snapshot is not None:
+                            stat_result = snapshot.metadata(entry)
+                            if stat_result is None:
+                                errors += 1
+                                continue
+                            if getattr(stat_result, "st_file_attributes", 0) & 0x400:
+                                item_type = ItemType.SYMLINK
+                            hidden = name.startswith(".") or bool(
+                                getattr(stat_result, "st_file_attributes", 0) & _FILE_ATTRIBUTE_HIDDEN
+                            )
+                        elif name.startswith("."):
                             hidden = True
                         elif item_type is ItemType.FILE and not follow_symlinks:
                             try:

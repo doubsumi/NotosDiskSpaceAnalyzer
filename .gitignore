@@ -37,6 +37,9 @@ htmlcov/
 *.tmp
 root.py
 
+# PyInstaller 打包产物（exe 在 dist/ 中，spec 在根目录）
+*.spec
+
 # 系统
 .DS_Store
 Thumbs.db

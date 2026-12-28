@@ -728,14 +728,10 @@ class AnalysisService(QObject):
 
     @staticmethod
     def _progress_percent(scanned_bytes: int, denominator: Optional[int]) -> int:
-        """按「已扫描字节 / 已知大小」换算百分比；分母未知时返回 -1（busy 态）。
-
-        封顶 99：已知大小可能偏小（缓存值过期、hard link 重复计数），
-        避免在扫描真正结束前显示 100%；100% 由扫描结束时的 UI 复位表达。
-        """
+        """按已知大小循环显示进度，未知总量交给界面定时刷新。"""
         if not denominator:
             return -1
-        return min(99, int(scanned_bytes / denominator * 100))
+        return (scanned_bytes * 100 // denominator) % 100
 
     # ------------------------------------------------------------------
     # worker 回调（generation 守卫）

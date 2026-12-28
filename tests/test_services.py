@@ -232,8 +232,8 @@ def test_progress_percent_uses_known_total():
     """分母已知时给出确定性百分比（V1 风格）；未知时回到 busy（-1）。"""
     assert AnalysisService._progress_percent(0, 1000) == 0
     assert AnalysisService._progress_percent(500, 1000) == 50
-    # 估算偏小（hard link 重复计数 / 缓存过期）时封顶 99，不提前显示 100
-    assert AnalysisService._progress_percent(3000, 1000) == 99
+    assert AnalysisService._progress_percent(3000, 1000) == 0
+    assert AnalysisService._progress_percent(3250, 1000) == 25
     # 分母未知 → busy 态
     assert AnalysisService._progress_percent(500, None) == -1
     assert AnalysisService._progress_percent(500, 0) == -1
@@ -252,8 +252,7 @@ def test_directory_pipeline_reports_determinate_progress(tmp_path, monkeypatch):
     )
 
     assert percents[0] == 0
-    assert percents[-1] == 99
-    assert percents == sorted(percents)
+    assert percents == [0, 25, 50, 75, 0]
 
 
 def test_directory_pipeline_reports_busy_without_known_total(tmp_path):

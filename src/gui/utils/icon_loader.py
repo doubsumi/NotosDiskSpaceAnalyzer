@@ -1,10 +1,17 @@
 import os
+import sys
+from pathlib import Path
 from PyQt5.QtGui import QIcon
 from PyQt5.QtCore import QFileInfo
 
 
 class IconLoader:
     """图标加载器"""
+
+    @staticmethod
+    def application_icon():
+        root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[3]))
+        return QIcon(str(root / "docs" / "image" / "NDSA.ico"))
 
     @staticmethod
     def load_icon(icon_name, fallback_theme_icon=None):
@@ -43,4 +50,3 @@ class IconLoader:
     def icon_exists(icon_path):
         """检查图标文件是否存在"""
         return QFileInfo(icon_path).exists()
-    

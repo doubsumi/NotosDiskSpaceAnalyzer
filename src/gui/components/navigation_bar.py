@@ -30,7 +30,7 @@ class ThemeSwitch(QPushButton):
         track_rect = QRect(2, 2, self.width() - 4, self.height() - 4)
         track_radius = track_rect.height() // 2
 
-        track_color = QColor('#007bff') if checked else QColor('#6c757d')
+        track_color = QColor('#347bd4') if checked else QColor('#64748b')
         painter.setPen(Qt.NoPen)
         painter.setBrush(QBrush(track_color))
         painter.drawRoundedRect(track_rect, track_radius, track_radius)
@@ -128,11 +128,19 @@ class NavigationBar(QWidget):
         self.home_button = QPushButton("返回首页")
         self.stop_button = QPushButton("停止分析")
         self.refresh_button = QPushButton("刷新")
+        self.snapshot_switch = QPushButton("开启元数据快照")
+        self.snapshot_switch.setCheckable(True)
+        self.snapshot_switch.setChecked(False)
+        self.record_button = QPushButton("记录元数据")
+        self.compare_button = QPushButton("对比快照")
+        self.baselines_button = QPushButton("基线管理")
+        for button in (self.snapshot_switch, self.record_button, self.compare_button, self.baselines_button):
+            button.hide()
 
         # 设置按钮样式
         button_style = """
             QPushButton {
-                background-color: #6c757d;
+                background-color: #52647c;
                 color: white;
                 border: none;
                 padding: 8px 12px;
@@ -142,11 +150,11 @@ class NavigationBar(QWidget):
                 font-size: 11px;
             }
             QPushButton:hover {
-                background-color: #5a6268;
+                background-color: #3c506b;
             }
             QPushButton:disabled {
-                background-color: #cccccc;
-                color: #666666;
+                background-color: #dce3ec;
+                color: #64748b;
             }
         """
 
@@ -165,8 +173,8 @@ class NavigationBar(QWidget):
                 background-color: #c82333;
             }
             QPushButton:disabled {
-                background-color: #cccccc;
-                color: #666666;
+                background-color: #dce3ec;
+                color: #64748b;
             }
         """
 
@@ -174,6 +182,19 @@ class NavigationBar(QWidget):
         self.home_button.setStyleSheet(button_style)
         self.stop_button.setStyleSheet(stop_button_style)
         self.refresh_button.setStyleSheet(button_style)
+        snapshot_style = button_style.replace("width: 45px;", "")
+        for button in (self.snapshot_switch, self.record_button, self.compare_button, self.baselines_button):
+            button.setStyleSheet(snapshot_style + """
+                QPushButton:enabled {background-color: #2468bd;}
+                QPushButton:enabled:hover {background-color: #165099;}
+                QPushButton:enabled:checked {background-color: #19765a;}
+            """)
+            button.setMinimumWidth(button.sizeHint().width())
+        for button in (self.snapshot_switch, self.record_button, self.compare_button, self.baselines_button,
+                       self.stop_button, self.refresh_button, self.home_button, self.back_button):
+            button.setFixedHeight(self.theme_switch.height())
+        self.snapshot_switch.toggled.connect(
+            lambda checked: self.snapshot_switch.setText("关闭元数据快照" if checked else "开启元数据快照"))
 
         # 初始状态
         self.back_button.setEnabled(False)
@@ -194,6 +215,10 @@ class NavigationBar(QWidget):
         layout.addStretch()
         layout.addWidget(self.theme_switch)  # 使用优化后的开关
         layout.addWidget(self.stop_button)
+        layout.addWidget(self.snapshot_switch)
+        layout.addWidget(self.record_button)
+        layout.addWidget(self.compare_button)
+        layout.addWidget(self.baselines_button)
         layout.addWidget(self.refresh_button)
         layout.addWidget(self.back_button)
         layout.addWidget(self.home_button)

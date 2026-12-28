@@ -1,14 +1,17 @@
 import sys
 import traceback
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QVBoxLayout,
-                             QWidget, QProgressBar, QSplitter, QMessageBox)
-from PyQt5.QtCore import Qt, QTimer
+                             QWidget, QProgressBar, QSplitter)
+from PyQt5.QtCore import Qt, QTimer, QEvent, QRectF
+from PyQt5.QtGui import QPainterPath, QRegion
 
 from config.style import StyleManager
 from src.services.analysis_service import AnalysisService
 from src.services.navigation_service import NavigationService
 from src.core.scan_models import ScanStatus
 from src.gui.components.navigation_bar import NavigationBar
+from src.gui.snapshot_controller import SnapshotController
+from src.gui.snapshot_dialogs import notify
 from src.gui.components.chart_widget import ChartWidget
 from src.gui.components.list_widget import DirectoryListWidget
 from src.gui.components.custom_title_bar import CustomTitleBar
@@ -43,7 +46,8 @@ class MainWindow(QMainWindow):
         # 进度批更新（§12 P1-4）：只保留最新进度，按固定间隔刷新一次 UI
         self._pending_progress = None
         self._progress_timer = QTimer(self)
-        self._progress_timer.setSingleShot(True)
+        self._progress_timer.setSingleShot(False)
+        self._cycling_progress = False
         self._progress_timer.setInterval(self._PROGRESS_INTERVAL_MS)
         self._progress_timer.timeout.connect(self._flush_progress)
 
@@ -56,10 +60,28 @@ class MainWindow(QMainWindow):
         self.setWindowFlags(Qt.FramelessWindowHint)
 
         self.init_ui()
+        self.snapshots = SnapshotController(self)
         self.connect_signals()
 
         # 延迟启动初始分析
         QTimer.singleShot(500, self.start_initial_analysis)
+
+    def _update_window_shape(self):
+        if self.isMaximized() or self.isFullScreen():
+            self.clearMask()
+            return
+        outline = QPainterPath()
+        outline.addRoundedRect(QRectF(self.rect()), 12, 12)
+        self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_window_shape()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange:
+            self._update_window_shape()
 
     def init_ui(self):
         """初始化UI"""
@@ -95,6 +117,7 @@ class MainWindow(QMainWindow):
 
         # 进度条
         self.progress_bar = QProgressBar()
+        self.progress_bar.setTextVisible(False)
         self.progress_bar.setVisible(False)
         self.progress_bar.setMinimum(0)
         self.progress_bar.setMaximum(100)
@@ -149,19 +172,19 @@ class MainWindow(QMainWindow):
             }
             QListWidget {
                 background-color: white;
-                border: 1px solid #dee2e6;
-                color: #212529;
-                border-radius: 4px;
+                border: 1px solid #dce3ec;
+                color: #1e293b;
+                border-radius: 8px;
             }
             QListWidget::item {
                 background-color: white;
                 border-bottom: 1px solid #e9ecef;
             }
             QListWidget::item:hover {
-                background-color: #f8f9fa;
+                background-color: #edf4fc;
             }
             QListWidget::item:selected {
-                background-color: #007bff;
+                background-color: #2468bd;
                 color: white;
             }
             QLabel {
@@ -178,60 +201,11 @@ class MainWindow(QMainWindow):
                 height: 20px;
             }
             QProgressBar::chunk {
-                background-color: #007bff;
+                background-color: #347bd4;
                 border-radius: 10px;
             }
-            /* 滚动条样式 - 浅色主题 */
-            QScrollBar:vertical {
-                background-color: #f8f9fa;
-                width: 12px;
-                margin: 0px;
-                border-radius: 6px;
-            }
-            QScrollBar::handle:vertical {
-                background-color: #cbd3da;
-                border-radius: 6px;
-                min-height: 20px;
-            }
-            QScrollBar::handle:vertical:hover {
-                background-color: #adb5bd;
-            }
-            QScrollBar::handle:vertical:pressed {
-                background-color: #6c757d;
-            }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-                border: none;
-                background: none;
-            }
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-                background: none;
-            }
-            QScrollBar:horizontal {
-                background-color: #f8f9fa;
-                height: 12px;
-                margin: 0px;
-                border-radius: 6px;
-            }
-            QScrollBar::handle:horizontal {
-                background-color: #cbd3da;
-                border-radius: 6px;
-                min-width: 20px;
-            }
-            QScrollBar::handle:horizontal:hover {
-                background-color: #adb5bd;
-            }
-            QScrollBar::handle:horizontal:pressed {
-                background-color: #6c757d;
-            }
-            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
-                border: none;
-                background: none;
-            }
-            QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
-                background: none;
-            }
         """
-        self.setStyleSheet(StyleManager.get_main_style() + light_style)
+        self.setStyleSheet(StyleManager.get_main_style() + light_style + StyleManager.controls(False))
 
         # 安全地更新图表主题
         if hasattr(self, 'chart_widget'):
@@ -247,34 +221,34 @@ class MainWindow(QMainWindow):
         # 使用QSS设置标题栏样式
         dark_style = """
             QMainWindow {
-                background-color: #1a1a1a;
+                background-color: #1b2029;
                 color: #e9ecef;
             }
             /* 标题栏样式 - 与背景同色 */
             QMainWindow::title {
-                background-color: #1a1a1a;
+                background-color: #1b2029;
                 color: #e9ecef;
             }
             QWidget {
-                background-color: #1a1a1a;
+                background-color: #1b2029;
                 color: #e9ecef;
                 font-family: "Microsoft YaHei", "Segoe UI", Arial, sans-serif;
             }
             QListWidget {
-                background-color: #252525;
-                border: 1px solid #404040;
-                color: #e9ecef;
-                border-radius: 4px;
+                background-color: #252c37;
+                border: 1px solid #3d4857;
+                color: #eef2f8;
+                border-radius: 8px;
             }
             QListWidget::item {
-                background-color: #252525;
-                border-bottom: 1px solid #404040;
+                background-color: #252c37;
+                border-bottom: 1px solid #3d4857;
             }
             QListWidget::item:hover {
-                background-color: #323232;
+                background-color: #303d50;
             }
             QListWidget::item:selected {
-                background-color: #0d6efd;
+                background-color: #2468bd;
                 color: white;
             }
             QLabel {
@@ -291,63 +265,14 @@ class MainWindow(QMainWindow):
                 height: 20px;
             }
             QProgressBar::chunk {
-                background-color: #6f42c1;
+                background-color: #5295eb;
                 border-radius: 10px;
             }
             QSplitter::handle {
                 background-color: #404040;
             }
-            /* 滚动条样式 - 暗黑主题 */
-            QScrollBar:vertical {
-                background-color: #2d2d2d;
-                width: 12px;
-                margin: 0px;
-                border-radius: 6px;
-            }
-            QScrollBar::handle:vertical {
-                background-color: #565656;
-                border-radius: 6px;
-                min-height: 20px;
-            }
-            QScrollBar::handle:vertical:hover {
-                background-color: #6a6a6a;
-            }
-            QScrollBar::handle:vertical:pressed {
-                background-color: #808080;
-            }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-                border: none;
-                background: none;
-            }
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-                background: none;
-            }
-            QScrollBar:horizontal {
-                background-color: #2d2d2d;
-                height: 12px;
-                margin: 0px;
-                border-radius: 6px;
-            }
-            QScrollBar::handle:horizontal {
-                background-color: #565656;
-                border-radius: 6px;
-                min-width: 20px;
-            }
-            QScrollBar::handle:horizontal:hover {
-                background-color: #6a6a6a;
-            }
-            QScrollBar::handle:horizontal:pressed {
-                background-color: #808080;
-            }
-            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
-                border: none;
-                background: none;
-            }
-            QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
-                background: none;
-            }
         """
-        self.setStyleSheet(StyleManager.get_main_style() + dark_style)
+        self.setStyleSheet(StyleManager.get_main_style() + dark_style + StyleManager.controls(True))
 
         # 安全地更新图表主题
         if hasattr(self, 'chart_widget'):
@@ -367,6 +292,9 @@ class MainWindow(QMainWindow):
         """请求停止分析；UI 复位交由 analysis_finished 回调完成（§12 P1-1）。"""
         if self.is_analyzing:
             self.statusBar().showMessage("正在停止分析...")
+            if self.snapshots.worker:
+                self.snapshots.worker.cancel()
+                return
             self.analysis_service.stop_analysis()
 
     def connect_signals(self):
@@ -392,7 +320,7 @@ class MainWindow(QMainWindow):
 
     def start_initial_analysis(self):
         """开始初始分析"""
-        if self._closing:
+        if self._closing or self.snapshots.worker:
             return
         if not self.is_analyzing:
             self.analysis_service.analyze_disks()
@@ -400,10 +328,8 @@ class MainWindow(QMainWindow):
     def on_analysis_started(self):
         """分析开始"""
         self.is_analyzing = True
-        # 默认确定性进度条（与 V1 一致）；worker 报告 percent=-1 时会切回 busy 态。
         self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.progress_bar.setVisible(True)
+        self._start_progress()
         self.navigation_bar.set_stop_button_visible(True)
         self.statusBar().showMessage("正在分析...")
 
@@ -436,14 +362,14 @@ class MainWindow(QMainWindow):
         ``refresh=True`` 时先使目标子树缓存失效，强制重新扫描。
         """
         self.is_analyzing = True
+        self.snapshots.sync()
         self._pending_nav_path = path if push else None
         self._nav_preview = None
         self._nav_jumped = False
         self._dwell_expired = False
 
         self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.progress_bar.setVisible(True)
+        self._start_progress()
         self.navigation_bar.set_stop_button_visible(True)
         self.statusBar().showMessage("正在分析...")
 
@@ -468,8 +394,7 @@ class MainWindow(QMainWindow):
         self._progress_timer.stop()
         self._pending_progress = None
         self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.progress_bar.setVisible(True)
+        self._start_progress()
         self.navigation_bar.set_stop_button_visible(True)
 
         self.chart_widget.show_loading("目录大小计算中...")
@@ -503,6 +428,7 @@ class MainWindow(QMainWindow):
         self.list_widget.update_list(result)
         self._sync_nav_ui()
         self.statusBar().showMessage(status_text)
+        self.snapshots.sync()
 
     def _sync_nav_ui(self):
         """同步导航相关的非内容 UI（路径显示 / 导航按钮可用性）。"""
@@ -524,6 +450,13 @@ class MainWindow(QMainWindow):
             detail += "、……"
         return f"分析完成（部分内容因{reason}被跳过，受影响目录包括：{detail}）"
 
+    def _start_progress(self):
+        self._pending_progress = None
+        self._cycling_progress = True
+        self.progress_bar.setValue(0)
+        self.progress_bar.show()
+        self._progress_timer.start()
+
     def on_progress_updated(self, progress, current_item):
         """接收进度信号；只暂存最新值，由定时器批量刷新 UI（§12 P1-4）。"""
         self._pending_progress = (progress, current_item)
@@ -532,15 +465,17 @@ class MainWindow(QMainWindow):
 
     def _flush_progress(self):
         """把暂存的进度一次性应用到 UI（percent < 0 表示总量未知）。"""
-        if self._pending_progress is None:
-            return
-        progress, current_item = self._pending_progress
-        self._pending_progress = None
-        if progress >= 0:
-            self.progress_bar.setRange(0, 100)
-            self.progress_bar.setValue(progress)
-        # 总量未知（-1）保持当前确定性进度条位置，不切换滚动 busy 态。
-        self.statusBar().showMessage(current_item)
+        if self._pending_progress is not None:
+            progress, current_item = self._pending_progress
+            self._pending_progress = None
+            self.statusBar().showMessage(current_item)
+            self._cycling_progress = progress < 0
+            if not self._cycling_progress:
+                self.progress_bar.setValue(progress % 100)
+        if self._cycling_progress and self.is_analyzing:
+            self.progress_bar.setValue((max(0, self.progress_bar.value()) + 5) % 100)
+        elif not self.is_analyzing:
+            self._progress_timer.stop()
 
     def on_error_occurred(self, error_message):
         """错误处理"""
@@ -552,8 +487,9 @@ class MainWindow(QMainWindow):
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setVisible(False)
         self.navigation_bar.set_stop_button_visible(False)
-        QMessageBox.warning(self, "错误", error_message)
+        notify(self, "错误", error_message)
         self.statusBar().showMessage("分析出错")
+        self.snapshots.sync()
 
     def on_item_clicked(self, disk_item):
         """处理项目点击：限时驻留——原页展示进度，窗口内完成则直跳完整、超时先跳预览。"""
@@ -562,7 +498,7 @@ class MainWindow(QMainWindow):
                 if not self.is_analyzing:  # 确保没有正在进行的分析
                     self._begin_navigation(disk_item.path, push=True)
         except Exception as e:
-            QMessageBox.warning(self, "错误", f"无法分析目录: {str(e)}")
+            notify(self, "错误", f"无法分析目录: {str(e)}")
 
     def on_refresh_requested(self):
         """刷新当前目录：使其子树缓存失效后原地重新扫描（P1-1 刷新语义）。"""
@@ -574,7 +510,7 @@ class MainWindow(QMainWindow):
                 return  # 磁盘总览无「刷新当前目录」语义
             self._begin_navigation(current, push=False, refresh=True)
         except Exception as e:
-            QMessageBox.warning(self, "错误", f"刷新失败: {str(e)}")
+            notify(self, "错误", f"刷新失败: {str(e)}")
 
     def go_back(self):
         """返回上一级"""
@@ -586,7 +522,7 @@ class MainWindow(QMainWindow):
                 else:
                     self._begin_navigation(previous_path, push=False)
         except Exception as e:
-            QMessageBox.warning(self, "错误", f"导航失败: {str(e)}")
+            notify(self, "错误", f"导航失败: {str(e)}")
 
     def go_home(self):
         """返回首页"""
@@ -595,7 +531,7 @@ class MainWindow(QMainWindow):
                 self.navigation_service.go_home()
                 self.analysis_service.analyze_disks()
         except Exception as e:
-            QMessageBox.warning(self, "错误", f"返回首页失败: {str(e)}")
+            notify(self, "错误", f"返回首页失败: {str(e)}")
 
     def closeEvent(self, event):
         """关闭窗口 - 取消所有扫描并等待线程退出，保证进程一定能结束（P0）。
@@ -609,6 +545,7 @@ class MainWindow(QMainWindow):
         self._progress_timer.stop()
         self._dwell_timer.stop()
         self._pending_progress = None
+        self.snapshots.shutdown()
         self.analysis_service.shutdown()
         event.accept()
 
@@ -634,7 +571,7 @@ def main():
             import psutil
             import matplotlib
         except ImportError as e:
-            QMessageBox.critical(None, "错误", f"缺少依赖库: {e}\n请安装: pip install psutil matplotlib")
+            notify(None, "错误", f"缺少依赖库: {e}\n请安装: pip install psutil matplotlib")
             return 1
 
         window = MainWindow()

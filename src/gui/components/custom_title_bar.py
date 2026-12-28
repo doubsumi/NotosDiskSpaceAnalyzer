@@ -1,4 +1,5 @@
 from config.settings import Settings
+from src.gui.utils.icon_loader import IconLoader
 
 from PyQt5.QtWidgets import QWidget, QHBoxLayout, QLabel, QPushButton
 from PyQt5.QtCore import Qt, pyqtSignal
@@ -38,10 +39,16 @@ class CustomTitleBar(QWidget):
         layout.setSpacing(0)
 
         # 应用标题
+        icon = IconLoader.application_icon()
+        self.parent.setWindowIcon(icon)
+        self.app_icon = QLabel()
+        self.app_icon.setFixedSize(32, 35)
+        self.app_icon.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.app_icon.setPixmap(icon.pixmap(20, 20))
         self.title_label = QLabel(Settings.APP_NAME+Settings.APP_VERSION)
         self.title_label.setFont(QFont("Microsoft YaHei", 10, QFont.Bold))
         self.title_label.setAlignment(Qt.AlignVCenter)
-        self.title_label.setStyleSheet("padding-left: 10px;")
+        self.title_label.setStyleSheet("padding-left: 8px;")
 
         # 创建专业按钮
         self.minimize_btn = self.create_svg_button(self.get_minimize_night_svg(), "最小化")
@@ -54,6 +61,7 @@ class CustomTitleBar(QWidget):
         self.close_btn.clicked.connect(self.parent.close)
 
         # 设置布局
+        layout.addWidget(self.app_icon)
         layout.addWidget(self.title_label)
         layout.addStretch()
         layout.addWidget(self.minimize_btn)
@@ -180,8 +188,8 @@ class CustomTitleBar(QWidget):
             # 深色主题
             self.setStyleSheet("""
                 CustomTitleBar {
-                    background-color: #2d2d30;
-                    border-bottom: 1px solid #3e3e42;
+                    background-color: #252c37;
+                    border-bottom: 1px solid #3d4857;
                 }
                 QLabel {
                     color: #ffffff;
@@ -207,11 +215,11 @@ class CustomTitleBar(QWidget):
             # 浅色主题
             self.setStyleSheet("""
                 CustomTitleBar {
-                    background-color: #f6f6f6;
-                    border-bottom: 1px solid #e5e5e5;
+                    background-color: #f5f7fa;
+                    border-bottom: 1px solid #dce3ec;
                 }
                 QLabel {
-                    color: #000000;
+                    color: #1e293b;
                     background-color: transparent;
                     padding: 0px;
                     margin: 0px;
